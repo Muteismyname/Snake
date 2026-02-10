@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Snake</title>
+    <style>
+        body {
+            background: #000;
+            color: #00ff41;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-family: 'Courier New', monospace;
+            margin: 0;
+            min-height: 100vh;
+            overflow: hidden;
+            touch-action: none;
+        }
+        .score { font-size: 1.5rem; margin: 10px 0; font-weight: bold; }
+        #game-container { position: relative; border: 4px solid #00ff41; }
+        canvas { display: block; background: #000; }
+        
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 10;
+        }
+        
+        .start-btn, .history-btn {
+            padding: 12px 25px; font-size: 1rem; background: #00ff41; color: #000;
+            border: none; cursor: pointer; font-weight: bold; border-radius: 5px; margin: 5px;
+        }
+        .history-btn { background: #111; color: #00ff41; border: 1px solid #00ff41; }
+
+        /* VISTA DE HISTORIAL */
+        #history-view { display: none; text-align: center; }
+        .record-item { margin: 10px 0; font-size: 1.2rem; }
+        .crown { color: gold; font-size: 1.4rem; }
+
+        /* BOTÓN INFO (?) A LA DERECHA */
+        #info-wrapper {
+            position: fixed;
+            bottom: 20px;
+            right: 20px; /* Cambiado a la derecha */
+            display: flex;
+            flex-direction: column-reverse;
+            align-items: flex-end; /* Alineado a la derecha */
+            z-index: 100;
+        }
+        #info-trigger {
+            width: 35px; height: 35px; border: 2px solid rgba(0, 255, 65, 0.6);
+            border-radius: 50%; display: flex; align-items: center; justify-content: center;
+            cursor: pointer; font-weight: bold; background: rgba(0,0,0,0.5); color: #00ff41;
+        }
+        #info-box {
+            background: rgba(0, 255, 65, 0.1); border: 1px solid #00ff41;
+            padding: 8px 12px; font-size: 0.85rem; display: none; margin-bottom: 10px;
+            box-shadow: 0 0 15px rgba(0,255,65,0.3);
+            backdrop-filter: blur(5px);
+            white-space: nowrap;
+        }
+
+        .music-selector { margin: 10px 0; display: flex; gap: 5px; }
+        .track-btn {
+            background: #111; border: 1px solid #00ff41; color: #00ff41;
+            padding: 5px 10px; font-size: 0.8rem; cursor: pointer; font-family: 'Courier New';
+        }
+        .track-btn.active { background: #00ff41; color: #000; }
+
+        .controls {
+            margin-top: 15px;
+            display: grid; grid-template-columns: repeat(3, 80px);
+            grid-template-rows: repeat(2, 80px); gap: 15px;
+        }
+        .btn {
+            width: 80px; height: 80px; background: #111; border: 2px solid #00ff41;
+            border-radius: 50%; color: #00ff41; font-size: 2rem;
+            display: flex; align-items: center; justify-content: center;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .btn:active { background: #00ff41; color: #000; }
+        .up { grid-column: 2; }
+        .left { grid-column: 1; grid-row: 2; }
+        .down { grid-column: 2; grid-row: 2; }
+        .right { grid-column: 3; grid-row: 2; }
+    </style>
+</head>
+<body>
+
+    <div class="score">PUNTOS: <span id="pts">0</span></div>
+
+    <div id="game-container">
+        <canvas id="canvas" width="300" height="300"></canvas>
+        
+        <div id="menu" class="overlay">
+            <h1 id="title">SNAKE</h1>
+            <div id="main-ui">
+                <button class="start-btn" id="startBtn">JUGAR</button>
+                <button class="history-btn" id="historyBtn">HISTORIAL</button>
+            </div>
+            <div id="history-view">
+                <h3>TOP 3 RECORDS</h3>
+                <div id="records-list"></div>
+                <button class="start-btn" onclick="showMainMenu()">VOLVER</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="info-wrapper">
+        <div id="info-trigger" onclick="showCredits()">?</div>
+        <div id="info-box">Creado por: Muteismyname</div>
+    </div>
+
+    <div class="music-selector">
+        <button class="track-btn active" onclick="changeTrack(1)">Track 1</button>
+        <button class="track-btn" onclick="changeTrack(2)">Track 2</button>
+        <button class="track-btn" onclick="changeTrack(3)">Track 3</button>
+    </div>
+
+    <div class="controls">
+        <div class="btn up" id="UP">▲</div>
+        <div class="btn left" id="LEFT">◀</div>
+        <div class="btn down" id="DOWN">▼</div>
+        <div class="btn right" id="RIGHT">▶</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("canvas");
+        const ctx = canvas.getContext("2d");
+        const box = 20;
+        const canvasSize = 300;
+        let snake, food, dir, score, gameLoop;
+        let audioCtx = null, musicInterval = null, currentTrack = 1;
+
+        function showCredits() {
+            const infobox = document.getElementById('info-box');
+            infobox.style.display = 'block';
+            if(audioCtx) playSound(600, 0.1, 'sine');
+            setTimeout(() => { infobox.style.display = 'none'; }, 3000);
+        }
+
+        function saveRecord(s) {
+            let r = JSON.parse(localStorage.getItem('snakeRecords') || "[]");
+            r.push(s); r.sort((a,b) => b-a);
+            localStorage.setItem('snakeRecords', JSON.stringify(r.slice(0,3)));
+        }
+
+        function displayHistory() {
+            document.getElementById('main-ui').style.display = 'none';
+            document.getElementById('history-view').style.display = 'block';
+            const list = document.getElementById('records-list');
+            const r = JSON.parse(localStorage.getItem('snakeRecords') || "[]");
+            list.innerHTML = r.length ? "" : "Vacío";
+            r.forEach((rec, i) => {
+                list.innerHTML += `<div class="record-item">${i+1}. ${rec} Pts ${i===0?'<span class="crown">👑</span>':''}</div>`;
+            });
+        }
+
+        function showMainMenu() {
+            document.getElementById('history-view').style.display = 'none';
+            document.getElementById('main-ui').style.display = 'block';
+        }
+
+        function initAudio() { if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+        function playSound(f, d, t='square', v=0.1) {
+            if(!audioCtx) return;
+            const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+            o.type = t; o.frequency.setValueAtTime(f, audioCtx.currentTime);
+            g.gain.setValueAtTime(v, audioCtx.currentTime);
+            g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + d);
+            o.connect(g); g.connect(audioCtx.destination);
+            o.start(); o.stop(audioCtx.currentTime + d);
+        }
+
+        function changeTrack(n) {
+            currentTrack = n;
+            document.querySelectorAll('.track-btn').forEach((b, i) => b.classList.toggle('active', i === n-1));
+            if(gameLoop) { clearInterval(musicInterval); startMusic(); }
+        }
+
+        function startMusic() {
+            let n, t = 400;
+            if(currentTrack === 1){ n=[261,329,392,523]; t=350; }
+            else if(currentTrack === 2){ n=[196,196,220,164]; t=500; }
+            else { n=[440,493,523,587,440,349]; t=200; }
+            let i = 0;
+            musicInterval = setInterval(() => {
+                playSound(n[i], 0.2, currentTrack===2?'sawtooth':'triangle', 0.04);
+                i = (i+1)%n.length;
+            }, t);
+        }
+
+        function startGame() {
+            initAudio();
+            snake = [{x: 140, y: 140}, {x: 120, y: 140}];
+            food = { x: 60, y: 60 };
+            dir = "RIGHT"; score = 0;
+            document.getElementById("pts").innerText = "0";
+            document.getElementById("menu").style.display = "none";
+            if(gameLoop) clearInterval(gameLoop);
+            if(musicInterval) clearInterval(musicInterval);
+            gameLoop = setInterval(update, 160);
+            startMusic();
+        }
+
+        function update() {
+            let hX = snake[0].x, hY = snake[0].y;
+            if(dir === "UP") hY -= box; if(dir === "DOWN") hY += box;
+            if(dir === "LEFT") hX -= box; if(dir === "RIGHT") hX += box;
+
+            if(hX < 0) hX = canvasSize-box; else if(hX >= canvasSize) hX = 0;
+            if(hY < 0) hY = canvasSize-box; else if(hY >= canvasSize) hY = 0;
+
+            if(snake.some(s => s.x === hX && s.y === hY)) { gameOver(); return; }
+
+            if(hX === food.x && hY === food.y) {
+                score++; document.getElementById("pts").innerText = score;
+                playSound(880, 0.1);
+                food = { x: Math.floor(Math.random()*15)*box, y: Math.floor(Math.random()*15)*box };
+            } else { snake.pop(); }
+
+            snake.unshift({x: hX, y: hY});
+            draw();
+        }
+
+        function draw() {
+            ctx.fillStyle = "black"; ctx.fillRect(0,0,300,300);
+            ctx.fillStyle = "red"; ctx.fillRect(food.x+2, food.y+2, box-4, box-4);
+            snake.forEach((p, i) => {
+                ctx.fillStyle = i===0 ? "#00ff41" : "#008f11";
+                ctx.fillRect(p.x, p.y, box, box);
+            });
+        }
+
+        function gameOver() {
+            clearInterval(gameLoop); clearInterval(musicInterval); gameLoop = null;
+            saveRecord(score); playSound(110, 0.6, 'sawtooth');
+            document.getElementById("title").innerText = "SCORE: " + score;
+            document.getElementById("menu").style.display = "flex";
+            showMainMenu();
+        }
+
+        function changeDir(d) {
+            if(d==="UP" && dir!=="DOWN") dir="UP"; if(d==="DOWN" && dir!=="UP") dir="DOWN";
+            if(d==="LEFT" && dir!=="RIGHT") dir="LEFT"; if(d==="RIGHT" && dir!=="LEFT") dir="RIGHT";
+            if(audioCtx) playSound(200, 0.05, 'sine', 0.05);
+        }
+
+        document.getElementById("startBtn").addEventListener("click", startGame);
+        document.getElementById("historyBtn").addEventListener("click", displayHistory);
+        ["UP", "DOWN", "LEFT", "RIGHT"].forEach(id => {
+            const el = document.getElementById(id);
+            el.addEventListener("touchstart", (e) => { e.preventDefault(); changeDir(id); });
+            el.addEventListener("mousedown", () => changeDir(id));
+        });
+    </script>
+</body>
+</html>
